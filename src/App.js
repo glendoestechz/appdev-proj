@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { TrendingUp, DollarSign, ShoppingCart, AlertCircle } from 'lucide-react';
 
-// Sample data - replace with PSA data from your backend
-const inflationData = [
+// Default data - will be replaced with PSA data from your backend
+const defaultInflationData = [
   { month: 'Jan', rice: 5.2, vegetables: 3.8, meat: 4.5, overall: 4.5 },
   { month: 'Feb', rice: 5.5, vegetables: 4.1, meat: 4.8, overall: 4.8 },
   { month: 'Mar', rice: 5.8, vegetables: 4.5, meat: 5.2, overall: 5.2 },
@@ -12,7 +12,7 @@ const inflationData = [
   { month: 'Jun', rice: 6.0, vegetables: 4.9, meat: 5.6, overall: 5.5 },
 ];
 
-const priceComparison = [
+const defaultPriceComparison = [
   { item: 'Rice (kg)', current: 58, lastMonth: 55, change: 5.5 },
   { item: 'Tomatoes (kg)', current: 85, lastMonth: 90, change: -5.6 },
   { item: 'Chicken (kg)', current: 185, lastMonth: 180, change: 2.8 },
@@ -20,8 +20,61 @@ const priceComparison = [
   { item: 'Fish (kg)', current: 220, lastMonth: 215, change: 2.3 },
 ];
 
+
 function App() {
   const [selectedCategory, setSelectedCategory] = useState('all');
+  const [inflationData, setInflationData] = useState(defaultInflationData);
+  const [priceComparison, setPriceComparison] = useState(defaultPriceComparison);
+  const [forecast, setForecast] = useState({});
+  const [loading, setLoading] = useState(true);
+
+  // Function to fetch data from backend
+  const fetchInflationData = () => {
+    fetch("http://localhost:5000/api/inflation")
+      .then(res => res.json())
+      .then(resp => {
+        // backend may return either an array OR { data, forecast }
+        const rows = Array.isArray(resp) ? resp : (resp && resp.data) ? resp.data : [];
+        const fc = resp && resp.forecast ? resp.forecast : {};
+        console.log("Raw Database Data:", rows);
+        console.log("Forecast:", fc);
+
+        // Transform database data into chart format
+        if (rows && rows.length > 0) {
+          const groupedByMonth = {};
+          rows.forEach(item => {
+            if (!groupedByMonth[item.month]) {
+              groupedByMonth[item.month] = { month: item.month };
+            }
+            groupedByMonth[item.month][item.food_item.toLowerCase()] = parseFloat(item.inflation_rate);
+          });
+
+          const transformedData = Object.values(groupedByMonth);
+          console.log("Transformed Data:", transformedData);
+
+          setInflationData(transformedData);
+
+          const priceData = rows.map(item => ({
+            item: item.food_item,
+            current: parseFloat(item.inflation_rate),
+            lastMonth: parseFloat(item.inflation_rate) * 0.95,
+            change: Math.round((parseFloat(item.inflation_rate) - parseFloat(item.inflation_rate) * 0.95) * 100) / 100
+          }));
+          setPriceComparison(priceData);
+        }
+
+        setForecast(fc);
+        setLoading(false);
+      })
+      .catch(err => {
+        console.error("Error fetching data:", err);
+        setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    fetchInflationData();
+  }, []);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -35,6 +88,11 @@ function App() {
 
       {/* Main Content */}
       <main className="container mx-auto px-4 py-8">
+        {loading && (
+          <div className="text-center py-8">
+            <p className="text-gray-600">Loading data from database...</p>
+          </div>
+        )}
         {/* Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
           <StatCard
@@ -168,11 +226,44 @@ function App() {
             <span className="bg-blue-600 text-white rounded-full w-8 h-8 flex items-center justify-center mr-2 text-sm">AI</span>
             Insights & Predictions
           </h2>
-          <p className="text-gray-700 leading-relaxed">
-            Based on the latest PSA data, rice prices are expected to stabilize in the coming month due to increased supply. 
-            Vegetable prices show a declining trend, making it a good time to stock up on fresh produce. 
-            Meat prices continue to rise gradually, with pork showing the highest inflation rate at 1.8%.
-          </p>
+          <div className="text-gray-700 leading-relaxed">
+            {forecast && Object.keys(forecast).length > 0 ? (
+              <div>
+                <p className="font-medium mb-2">Moving Average Forecast (next 3 periods):</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {Object.entries(forecast).map(([food, preds]) => {
+                    const priceEntry = priceComparison.find(p => p.item.toLowerCase() === food.toLowerCase());
+                    const current = priceEntry ? priceEntry.current : null;
+                    const firstPred = preds && preds.length ? preds[0] : null;
+                    let trendText = 'No clear trend';
+                    if (current !== null && firstPred !== null) {
+                      if (firstPred > current) trendText = 'Expected to increase';
+                      else if (firstPred < current) trendText = 'Expected to decrease';
+                      else trendText = 'Expected to remain stable';
+                    }
+
+                    return (
+                      <div key={food} className="bg-white p-3 rounded border">
+                        <div className="flex items-baseline justify-between">
+                          <h3 className="text-sm font-semibold">{food}</h3>
+                          <span className="text-xs text-gray-500">{trendText}</span>
+                        </div>
+                        <div className="text-sm text-gray-700 mt-2">
+                          Next: {preds.join(', ')}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <p>
+                Based on the latest PSA data, rice prices are expected to stabilize in the coming month due to increased supply. 
+                Vegetable prices show a declining trend, making it a good time to stock up on fresh produce. 
+                Meat prices continue to rise gradually, with pork showing the highest inflation rate at 1.8%.
+              </p>
+            )}
+          </div>
         </div>
       </main>
 
@@ -186,6 +277,8 @@ function App() {
     </div>
   );
 }
+
+export default App;
 
 function StatCard({ title, value, change, icon, color }) {
   const colorClasses = {
@@ -212,5 +305,3 @@ function StatCard({ title, value, change, icon, color }) {
     </div>
   );
 }
-
-export default App;
